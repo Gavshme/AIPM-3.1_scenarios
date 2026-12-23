@@ -24,6 +24,7 @@ HEADERS = {
     UVP: [
         STAMP, "Ролик", "Вертикаль", "Длительность, с",
         *(f"{label} №{i}" for i in range(1, 6) for label in ("Имидж", "UVP", "Балл")),
+        *(f"Детализация имиджа №{i}" for i in range(1, 6)),
         "Разница 1–2", "Уникальных UVP", "Лидеров", RUN, "Хеш видео", "Версия модели",
     ],
 }
@@ -87,10 +88,10 @@ def header_requests(title, sheet_id):
     ]
 
 
-    if title == SCENARIOS:
-        requests.append({"updateDimensionProperties": {"range": {"sheetId": sheet_id,
-            "dimension": "COLUMNS", "startIndex": 20, "endIndex": 29},
-            "properties": {"pixelSize": 390}, "fields": "pixelSize"}})
+    start, end, size = (20, 29, 390) if title == SCENARIOS else (19, 24, 430)
+    requests.append({"updateDimensionProperties": {"range": {"sheetId": sheet_id,
+        "dimension": "COLUMNS", "startIndex": start, "endIndex": end},
+        "properties": {"pixelSize": size}, "fields": "pixelSize"}})
     return requests
 
 
