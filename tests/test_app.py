@@ -22,7 +22,7 @@ class AppTests(unittest.TestCase):
             row["scoring"]["score"] = score
             items.append(item)
             results.append(row)
-        with patch("scenario_model.pipeline.evaluate_card", side_effect=results), patch("scenario_model.explanations.add_summary"), patch("requests.post", side_effect=AssertionError("Unexpected network")):
+        with patch("sheets_log.save") as save, patch("scenario_model.pipeline.evaluate_card", side_effect=results), patch("scenario_model.explanations.add_summary"), patch("requests.post", side_effect=AssertionError("Unexpected network")):
             at = AppTest.from_file(str(ROOT / "app.py")).run(timeout=20)
             at.text_area[0].set_value(json.dumps(items, ensure_ascii=False)).run()
             at.sidebar.text_input[0].set_value("fake-key").run()
@@ -31,6 +31,8 @@ class AppTests(unittest.TestCase):
             rows = [x for x in at.expander if " · MD " in x.label]
             self.assertEqual([x.label for x in rows], ["Высокий скор · MD 27,4", "Средний скор · MD 27,4", "Низкий скор · MD 18,2"])
             self.assertTrue(all(not x.proto.expanded for x in rows))
+            at.run(timeout=20)
+            self.assertEqual(save.call_count, 3)
 
     def test_batch_limit_allows_20_and_blocks_21_before_api_calls(self):
         source = read_json(ROOT / "examples/scenario.json")

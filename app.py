@@ -3,6 +3,8 @@ import json, os
 from html import escape
 from jsonschema.exceptions import ValidationError
 import streamlit as st
+from sheets_log import SCENARIOS, save, retries
+from sheet_row import scenario_row
 from scenario_model.cards import parse_cards
 from scenario_model.client import LlmClient
 from scenario_model.config import DEFAULT_BASE_URL, LABELS, ROOT, digest
@@ -189,7 +191,7 @@ with new_tab:
         st.session_state["evaluated"] = []
         st.session_state["evaluation_errors"] = []
     if cards:
-        st.caption(f"Карточек: {len(cards)}.")
+        st.caption(f"Карточек: {len(cards)}. Новые оценки, посыл и короткие цитаты сохраняются в общей Google-таблице.")
     c1, c2 = st.columns(2)
     live = c1.button(
         "Оценить сценарии", type="primary", disabled=not cards or bool(error)
@@ -227,6 +229,8 @@ with new_tab:
                         except (ValidationError, RuntimeError, ValueError, TypeError, KeyError, OSError):
                             pass
                         results.append(result)
+                        if live:
+                            save(SCENARIOS, item["name"], scenario_row, result)
                         status.update(
                             label=item["name"] + " — готово", state="complete"
                         )
@@ -238,6 +242,7 @@ with new_tab:
                         st.error(str(exc))
             st.session_state["evaluated"] = results
             st.session_state["evaluation_errors"] = errors
+    retries()
     render_results(st.session_state.get("evaluated", []))
     if st.session_state.get("evaluated"):
         export = {

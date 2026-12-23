@@ -1,0 +1,155 @@
+"""Append one completed evaluation with cell notes. No Drive access required."""
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+from uuid import uuid4
+
+import streamlit as st
+
+SCENARIOS = "Сценарии"
+UVP = "UVP"
+STAMP = "Дата и время (МСК)"
+RUN = "ID анализа"
+HEADERS = {
+    SCENARIOS: [
+        STAMP, "Сценарий", "ID сценария", "Длительность, с", "Сцен", "Основной посыл",
+        "MD", "Класс MD", "P низкий", "P средний", "P высокий",
+        "Главный персонаж", "Числовое предложение", "Количество выгод",
+        "Необходимость объяснения новизны", "Промо", "Точность содержания",
+        "Конкуренция посылов", "Показ ключевой функции сервиса/продукта",
+        "Время раскрытия роли продукта", "Оценщиков", RUN, "Хеш сценария",
+        "Модель", "Классификатор", "Протокол",
+    ],
+    UVP: [
+        STAMP, "Ролик", "Вертикаль", "Длительность, с",
+        *(f"{label} №{i}" for i in range(1, 6) for label in ("Имидж", "UVP", "Балл")),
+        "Разница 1–2", "Уникальных UVP", "Лидеров", RUN, "Хеш видео", "Версия модели",
+    ],
+}
+
+
+def cell(value, note=""):
+    if value is None:
+        return {}
+    # Explicit stringValue keeps filenames, quotes and model output literal.
+    data = {"stringValue": value} if isinstance(value, str) else {"numberValue": float(value)}
+    return {"userEnteredValue": data, **({"note": note} if note else {})}
+
+
+def connect(config):
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2.service_account import Credentials
+    info = json.loads(config["credentials_json"])
+    if info["token_uri"] != "https://oauth2.googleapis.com/token":
+        raise ValueError("Invalid token endpoint")
+    credentials = Credentials.from_service_account_info(
+        info, scopes=["https://www.googleapis.com/auth/spreadsheets"])
+    return AuthorizedSession(credentials)
+
+
+def header_requests(title, sheet_id):
+    values = []
+    for label in HEADERS[title]:
+        values.append({**cell(label), "userEnteredFormat": {
+            "backgroundColor": {"red": .10, "green": .23, "blue": .35},
+            "textFormat": {"bold": True, "foregroundColor": {"red": 1, "green": 1, "blue": 1}},
+            "wrapStrategy": "WRAP"}})
+    return [
+        {"updateSheetProperties": {"properties": {"sheetId": sheet_id,
+            "gridProperties": {"frozenRowCount": 1}}, "fields": "gridProperties.frozenRowCount"}},
+        {"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS",
+            "startIndex": 0, "endIndex": len(values)}, "properties": {"pixelSize": 168},
+            "fields": "pixelSize"}},
+        {"updateCells": {"start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
+            "rows": [{"values": values}], "fields": "userEnteredValue,userEnteredFormat"}},
+    ]
+
+
+def append(session, book, title, values, retry=False):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", book) or len(values) != len(HEADERS[title]):
+        raise ValueError("Invalid spreadsheet or row")
+    url = "https://sheets.googleapis.com/v4/spreadsheets/" + book
+
+    def get(path="", **params):
+        response = session.get(url + path, params=params, timeout=(5, 15))
+        response.raise_for_status()
+        return response.json()
+
+    def read(tab, area=""):
+        name = "'" + tab.replace("'", "''") + "'" + area
+        return get("/values/" + quote(name, safe=""), valueRenderOption="FORMULA").get("values", [])
+
+    tabs = {s["properties"]["title"]: s["properties"]["sheetId"]
+            for s in get(fields="sheets(properties(sheetId,title))")["sheets"]}
+    requests = []
+    existing = title in tabs
+    if len(tabs) == 1 and next(iter(tabs)) in ("Sheet1", "Лист1", "Лист 1"):
+        old = next(iter(tabs))
+        if not read(old):
+            tabs[SCENARIOS] = tabs.pop(old)
+            requests.append({"updateSheetProperties": {"properties": {
+                "sheetId": tabs[SCENARIOS], "title": SCENARIOS}, "fields": "title"}})
+            requests.extend(header_requests(SCENARIOS, tabs[SCENARIOS]))
+    for tab in HEADERS:
+        if tab not in tabs:
+            tabs[tab] = max(tabs.values(), default=0) + 1
+            requests.append({"addSheet": {"properties": {"title": tab, "sheetId": tabs[tab],
+                "gridProperties": {"columnCount": 26, "rowCount": 1000}}}})
+            requests.extend(header_requests(tab, tabs[tab]))
+    if existing:
+        header = read(title, "!1:1")
+        if not header and not read(title):
+            requests.extend(header_requests(title, tabs[title]))
+        elif header != [HEADERS[title]]:
+            raise ValueError("Unexpected columns")
+        elif retry:
+            index = HEADERS[title].index(RUN)
+            col = chr(65 + index)
+            if [values[index]["userEnteredValue"]["stringValue"]] in read(title, f"!{col}:{col}"):
+                return
+    # Header setup and append, including notes, succeed or fail together.
+    requests.append({"appendCells": {"sheetId": tabs[title], "rows": [{"values": values}],
+                                    "fields": "userEnteredValue,note"}})
+    response = session.post(url + ":batchUpdate", json={"requests": requests}, timeout=(5, 20))
+    response.raise_for_status()
+
+
+def _send(run, retry):
+    pending = st.session_state["sheets_pending"]
+    title, name, stamp, build, args = pending[run]
+    try:
+        row = build(*args)
+        row[STAMP] = cell(stamp)
+        row[RUN] = cell(run)
+        values = [row[key] for key in HEADERS[title]]
+        config = st.secrets["gsheets"]
+        with connect(config) as session:
+            append(session, config["spreadsheet_id"].strip(), title, values, retry)
+    except Exception as exc:
+        # Never render an exception that could contain credentials or source data.
+        code = getattr(getattr(exc, "response", None), "status_code", None)
+        reason = {403: "Проверьте доступ редактора и Google Sheets API.",
+                  404: "Проверьте ID таблицы и доступ.",
+                  429: "Достигнут лимит запросов. Повторите через минуту."}.get(
+                      code, "Проверьте подключение, Secrets и заголовки таблицы.")
+        st.warning(f"Запись в Google Sheets не подтверждена. {reason}")
+        return
+    del pending[run]
+    st.session_state["sheets_saved"] = st.session_state.get("sheets_saved", 0) + 1
+
+
+def save(title, name, build, *args):
+    run = str(uuid4())
+    stamp = datetime.now(timezone(timedelta(hours=3))).strftime("%Y-%m-%d %H:%M:%S")
+    st.session_state.setdefault("sheets_pending", {})[run] = (title, name, stamp, build, args)
+    _send(run, False)
+
+
+def retries():
+    for run, (_, name, *_) in list(st.session_state.get("sheets_pending", {}).items()):
+        if st.button(f"Повторить запись в таблицу · {name}", key="retry_" + run):
+            _send(run, True)
+    count = st.session_state.pop("sheets_saved", 0)
+    if count:
+        st.success(f"Сохранено в Google Sheets: {count}")
