@@ -1,4 +1,4 @@
-"""Append one completed evaluation with cell notes. No Drive access required."""
+"""Append one completed evaluation with visible feature explanations. No Drive access required."""
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -29,6 +29,27 @@ HEADERS = {
 }
 
 
+FEATURES = HEADERS[SCENARIOS][11:20]
+HEADERS[SCENARIOS][20:20] = ["Обоснование — " + label for label in FEATURES]
+
+
+def explanation(score, text):
+    value = f"{score:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    impact, _, details = text.partition("\n")
+    return {**cell(f"Оценка {value}   |   {impact}\n\n{details}".rstrip()),
+            "userEnteredFormat": {"wrapStrategy": "WRAP", "verticalAlignment": "TOP",
+                                  "horizontalAlignment": "LEFT", "textFormat": {"fontSize": 10}}}
+
+
+def column_name(index):
+    name = ""
+    while index >= 0:
+        index, letter = divmod(index, 26)
+        name = chr(65 + letter) + name
+        index -= 1
+    return name
+
+
 def cell(value, note=""):
     if value is None:
         return {}
@@ -55,7 +76,7 @@ def header_requests(title, sheet_id):
             "backgroundColor": {"red": .10, "green": .23, "blue": .35},
             "textFormat": {"bold": True, "foregroundColor": {"red": 1, "green": 1, "blue": 1}},
             "wrapStrategy": "WRAP"}})
-    return [
+    requests = [
         {"updateSheetProperties": {"properties": {"sheetId": sheet_id,
             "gridProperties": {"frozenRowCount": 1}}, "fields": "gridProperties.frozenRowCount"}},
         {"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS",
@@ -64,6 +85,13 @@ def header_requests(title, sheet_id):
         {"updateCells": {"start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
             "rows": [{"values": values}], "fields": "userEnteredValue,userEnteredFormat"}},
     ]
+
+
+    if title == SCENARIOS:
+        requests.append({"updateDimensionProperties": {"range": {"sheetId": sheet_id,
+            "dimension": "COLUMNS", "startIndex": 20, "endIndex": 29},
+            "properties": {"pixelSize": 390}, "fields": "pixelSize"}})
+    return requests
 
 
 def append(session, book, title, values, retry=False):
@@ -80,8 +108,18 @@ def append(session, book, title, values, retry=False):
         name = "'" + tab.replace("'", "''") + "'" + area
         return get("/values/" + quote(name, safe=""), valueRenderOption="FORMULA").get("values", [])
 
-    tabs = {s["properties"]["title"]: s["properties"]["sheetId"]
-            for s in get(fields="sheets(properties(sheetId,title))")["sheets"]}
+    sheets = get(fields="sheets(properties(sheetId,title,gridProperties(columnCount)))")["sheets"]
+    tabs = {s["properties"]["title"]: s["properties"]["sheetId"] for s in sheets}
+    widths = {s["properties"]["sheetId"]: s["properties"].get("gridProperties", {}).get(
+        "columnCount", 26) for s in sheets}
+
+    def initialize(tab):
+        missing = len(HEADERS[tab]) - widths.get(tabs[tab], len(HEADERS[tab]))
+        if missing > 0:
+            requests.append({"appendDimension": {"sheetId": tabs[tab], "dimension": "COLUMNS",
+                                                 "length": missing}})
+        requests.extend(header_requests(tab, tabs[tab]))
+
     requests = []
     existing = title in tabs
     if len(tabs) == 1 and next(iter(tabs)) in ("Sheet1", "Лист1", "Лист 1"):
@@ -90,27 +128,27 @@ def append(session, book, title, values, retry=False):
             tabs[SCENARIOS] = tabs.pop(old)
             requests.append({"updateSheetProperties": {"properties": {
                 "sheetId": tabs[SCENARIOS], "title": SCENARIOS}, "fields": "title"}})
-            requests.extend(header_requests(SCENARIOS, tabs[SCENARIOS]))
+            initialize(SCENARIOS)
     for tab in HEADERS:
         if tab not in tabs:
             tabs[tab] = max(tabs.values(), default=0) + 1
             requests.append({"addSheet": {"properties": {"title": tab, "sheetId": tabs[tab],
-                "gridProperties": {"columnCount": 26, "rowCount": 1000}}}})
+                "gridProperties": {"columnCount": max(26, len(HEADERS[tab])), "rowCount": 1000}}}})
             requests.extend(header_requests(tab, tabs[tab]))
     if existing:
         header = read(title, "!1:1")
         if not header and not read(title):
-            requests.extend(header_requests(title, tabs[title]))
+            initialize(title)
         elif header != [HEADERS[title]]:
             raise ValueError("Unexpected columns")
         elif retry:
             index = HEADERS[title].index(RUN)
-            col = chr(65 + index)
+            col = column_name(index)
             if [values[index]["userEnteredValue"]["stringValue"]] in read(title, f"!{col}:{col}"):
                 return
     # Header setup and append, including notes, succeed or fail together.
     requests.append({"appendCells": {"sheetId": tabs[title], "rows": [{"values": values}],
-                                    "fields": "userEnteredValue,note"}})
+                                    "fields": "userEnteredValue,note,userEnteredFormat"}})
     response = session.post(url + ":batchUpdate", json={"requests": requests}, timeout=(5, 20))
     response.raise_for_status()
 

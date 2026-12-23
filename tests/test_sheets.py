@@ -69,7 +69,22 @@ class SheetsTest(unittest.TestCase):
         row = scenario_row(result)
         self.assertEqual(set(row), set(HEADERS[SCENARIOS]) - {RUN, STAMP})
         for feature in NUSVR_FEATURES:
-            self.assertIn("вклад", row[LABELS[feature]]["note"])
+            self.assertNotIn("note", row[LABELS[feature]])
+            detail = row["Обоснование — " + LABELS[feature]]
+            self.assertIn("вклад", detail["userEnteredValue"]["stringValue"])
+            self.assertEqual(detail["userEnteredFormat"]["wrapStrategy"], "WRAP")
         with patch("sheet_row.read_summary", return_value={"promo": {
                 "conclusion": "Есть акция.", "quote": "Скидка"}}):
-            self.assertIn("«Скидка»", scenario_row(result)["Промо"]["note"])
+            self.assertIn("«Скидка»", scenario_row(result)["Обоснование — Промо"]["userEnteredValue"]["stringValue"])
+
+    def test_expanded_scenario_layout(self):
+        from sheets_log import column_name
+        self.assertEqual(column_name(HEADERS[SCENARIOS].index(RUN)), "AE")
+        self.assertEqual(column_name(len(HEADERS[SCENARIOS])-1), "AI")
+        self.session.get.side_effect = [
+            response({"sheets": [{"properties": {"sheetId": 0, "title": "Sheet1"}}]}),
+            response({})]
+        append(self.session, "abc", SCENARIOS, [cell("x")] * 35)
+        actions = self.session.post.call_args.kwargs["json"]["requests"]
+        self.assertEqual(next(x["appendDimension"]["length"] for x in actions if "appendDimension" in x), 9)
+        self.assertIn("userEnteredFormat", actions[-1]["appendCells"]["fields"])

@@ -2,7 +2,7 @@ from jsonschema.exceptions import ValidationError
 from scenario_model.config import LABELS, NUSVR_FEATURES
 from scenario_model.explanations import read_summary, final_comment, contribution_display
 from scenario_model.pipeline import explain_score
-from sheets_log import cell
+from sheets_log import cell, explanation
 
 
 def scenario_row(result):
@@ -35,5 +35,7 @@ def scenario_row(result):
             lines.append(reason)
         if item.get("quote"):
             lines.append("В сценарии: «" + item["quote"] + "»")
-        row[LABELS[key]] = cell(score["feature_means"][key], "\n".join(lines))
+        value = score["feature_means"][key]
+        row[LABELS[key]] = cell(value)
+        row["Обоснование — " + LABELS[key]] = explanation(value, "\n".join(lines))
     return row
