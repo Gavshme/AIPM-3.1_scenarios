@@ -196,12 +196,6 @@ def history_url():
     return None
 
 
-def show_history():
-    url = history_url()
-    if url:
-        st.markdown(f"[Все сохранённые результаты в Google Таблицах]({url})")
-
-
 def retries():
     for run, (_, name, *_) in list(st.session_state.get("sheets_pending", {}).items()):
         if st.button(f"Повторить запись в таблицу · {name}", key="retry_" + run):

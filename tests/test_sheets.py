@@ -116,9 +116,9 @@ class SheetsTest(unittest.TestCase):
         with patch.object(sheets_log, "st") as ui:
             ui.secrets = {"gsheets": {"spreadsheet_id": " demo-id_2 ", "credentials_json": "private"}}
             ui.session_state = {"sheets_saved": 1}
-            sheets_log.show_history()
+            self.assertIsNotNone(sheets_log.history_url())
             sheets_log.retries()
-            for output in (ui.markdown, ui.success):
+            for output in (ui.success,):
                 self.assertIn("(https://docs.google.com/spreadsheets/d/demo-id_2/edit)", output.call_args.args[0])
                 self.assertNotIn("private", output.call_args.args[0])
 
@@ -127,5 +127,14 @@ class SheetsTest(unittest.TestCase):
         with patch.object(sheets_log, "st") as ui:
             for config in ({}, {"gsheets": {}}, {"gsheets": {"spreadsheet_id": "bad)/url"}}):
                 ui.secrets = config
-                sheets_log.show_history()
+                self.assertIsNone(sheets_log.history_url())
             ui.markdown.assert_not_called()
+
+    def test_history_on_app_start(self):
+        from streamlit.testing.v1 import AppTest
+        from pathlib import Path
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"))
+        app.secrets["gsheets"] = {"spreadsheet_id": "example_123"}
+        app.run(timeout=20)
+        self.assertFalse(app.exception)
+        self.assertTrue(any("https://docs.google.com/spreadsheets/d/example_123/edit" in x.value for x in app.markdown))

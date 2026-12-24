@@ -2,8 +2,9 @@
 import json, os
 from html import escape
 from jsonschema.exceptions import ValidationError
+import re
 import streamlit as st
-from sheets_log import SCENARIOS, save, retries, show_history
+from sheets_log import SCENARIOS, save, retries
 from sheet_row import scenario_row
 from scenario_model.cards import parse_cards
 from scenario_model.client import LlmClient
@@ -36,7 +37,14 @@ st.write(
 st.caption(
     "AI формулирует посыл из раздела «Сообщение», затем четыре оценщика анализируют признаки сценария."
 )
-show_history()
+try:
+    results_book = st.secrets["gsheets"]["spreadsheet_id"]
+except (FileNotFoundError, KeyError, TypeError):
+    results_book = None
+if isinstance(results_book, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", results_book.strip()):
+    results_url = f"https://docs.google.com/spreadsheets/d/{results_book.strip()}/edit"
+    st.markdown(f"[Все сохранённые результаты в Google Таблицах]({results_url})")
+
 key = setting("VSELLM_API_KEY")
 base_url = setting("VSELLM_BASE_URL", DEFAULT_BASE_URL)
 if not key:
