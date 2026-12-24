@@ -185,10 +185,29 @@ def save(title, name, build, *args):
     _send(run, False)
 
 
+def history_url():
+    """Use the same destination as append(), without exposing credentials."""
+    try:
+        book = st.secrets["gsheets"]["spreadsheet_id"]
+    except (FileNotFoundError, KeyError, TypeError):
+        return None
+    if isinstance(book, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", book.strip()):
+        return f"https://docs.google.com/spreadsheets/d/{book.strip()}/edit"
+    return None
+
+
+def show_history():
+    url = history_url()
+    if url:
+        st.markdown(f"[Все сохранённые результаты в Google Таблицах]({url})")
+
+
 def retries():
     for run, (_, name, *_) in list(st.session_state.get("sheets_pending", {}).items()):
         if st.button(f"Повторить запись в таблицу · {name}", key="retry_" + run):
             _send(run, True)
     count = st.session_state.pop("sheets_saved", 0)
     if count:
-        st.success(f"Сохранено в Google Sheets: {count}")
+        url = history_url()
+        link = f" [Открыть таблицу]({url})" if url else ""
+        st.success(f"Сохранено в Google Sheets: {count}.{link}")

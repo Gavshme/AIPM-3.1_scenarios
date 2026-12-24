@@ -110,3 +110,22 @@ class SheetsTest(unittest.TestCase):
             self.assertEqual([a["addSheet"]["properties"]["title"]
                               for a in actions if "addSheet" in a], [title])
             self.assertEqual(actions[-1]["appendCells"]["sheetId"], 1)
+
+    def test_history_uses_configured_destination(self):
+        import sheets_log
+        with patch.object(sheets_log, "st") as ui:
+            ui.secrets = {"gsheets": {"spreadsheet_id": " demo-id_2 ", "credentials_json": "private"}}
+            ui.session_state = {"sheets_saved": 1}
+            sheets_log.show_history()
+            sheets_log.retries()
+            for output in (ui.markdown, ui.success):
+                self.assertIn("(https://docs.google.com/spreadsheets/d/demo-id_2/edit)", output.call_args.args[0])
+                self.assertNotIn("private", output.call_args.args[0])
+
+    def test_history_hidden_if_missing_or_invalid(self):
+        import sheets_log
+        with patch.object(sheets_log, "st") as ui:
+            for config in ({}, {"gsheets": {}}, {"gsheets": {"spreadsheet_id": "bad)/url"}}):
+                ui.secrets = config
+                sheets_log.show_history()
+            ui.markdown.assert_not_called()
