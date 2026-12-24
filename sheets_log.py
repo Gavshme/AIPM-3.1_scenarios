@@ -79,7 +79,8 @@ def header_requests(title, sheet_id):
             "wrapStrategy": "WRAP"}})
     requests = [
         {"updateSheetProperties": {"properties": {"sheetId": sheet_id,
-            "gridProperties": {"frozenRowCount": 1}}, "fields": "gridProperties.frozenRowCount"}},
+            "gridProperties": {"frozenRowCount": 1, "frozenColumnCount": 2}},
+            "fields": "gridProperties.frozenRowCount,gridProperties.frozenColumnCount"}},
         {"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS",
             "startIndex": 0, "endIndex": len(values)}, "properties": {"pixelSize": 168},
             "fields": "pixelSize"}},
@@ -126,16 +127,15 @@ def append(session, book, title, values, retry=False):
     if len(tabs) == 1 and next(iter(tabs)) in ("Sheet1", "Лист1", "Лист 1"):
         old = next(iter(tabs))
         if not read(old):
-            tabs[SCENARIOS] = tabs.pop(old)
+            tabs[title] = tabs.pop(old)
             requests.append({"updateSheetProperties": {"properties": {
-                "sheetId": tabs[SCENARIOS], "title": SCENARIOS}, "fields": "title"}})
-            initialize(SCENARIOS)
-    for tab in HEADERS:
-        if tab not in tabs:
-            tabs[tab] = max(tabs.values(), default=0) + 1
-            requests.append({"addSheet": {"properties": {"title": tab, "sheetId": tabs[tab],
-                "gridProperties": {"columnCount": max(26, len(HEADERS[tab])), "rowCount": 1000}}}})
-            requests.extend(header_requests(tab, tabs[tab]))
+                "sheetId": tabs[title], "title": title}, "fields": "title"}})
+            initialize(title)
+    if title not in tabs:
+        tabs[title] = max(tabs.values(), default=0) + 1
+        requests.append({"addSheet": {"properties": {"title": title, "sheetId": tabs[title],
+            "gridProperties": {"columnCount": max(26, len(HEADERS[title])), "rowCount": 1000}}}})
+        initialize(title)
     if existing:
         header = read(title, "!1:1")
         if not header and not read(title):

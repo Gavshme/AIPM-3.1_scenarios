@@ -22,10 +22,11 @@ class SheetsTest(unittest.TestCase):
         values = [cell("=123", "test")] * len(HEADERS[UVP])
         append(self.session, "abc", UVP, values)
         actions = self.session.post.call_args.kwargs["json"]["requests"]
-        self.assertEqual(len([a for a in actions if "addSheet" in a]), 1)
-        self.assertEqual(len([a for a in actions if "updateCells" in a]), 2)
+        self.assertFalse(any("addSheet" in a for a in actions))
+        self.assertEqual(actions[0]["updateSheetProperties"]["properties"]["title"], UVP)
+        self.assertEqual(len([a for a in actions if "updateCells" in a]), 1)
         last = actions[-1]["appendCells"]
-        self.assertEqual(last["sheetId"], 1)
+        self.assertEqual(last["sheetId"], 0)
         self.assertEqual(last["rows"][0]["values"][0],
                          {"userEnteredValue": {"stringValue": "=123"}, "note": "test"})
 
@@ -88,3 +89,24 @@ class SheetsTest(unittest.TestCase):
         actions = self.session.post.call_args.kwargs["json"]["requests"]
         self.assertEqual(next(x["appendDimension"]["length"] for x in actions if "appendDimension" in x), 9)
         self.assertIn("userEnteredFormat", actions[-1]["appendCells"]["fields"])
+
+    def test_single_destination_never_creates_sibling(self):
+        for title, headers in HEADERS.items():
+            self.session.get.side_effect = [
+                response({"sheets": [{"properties": {"sheetId": 42, "title": title}}]}),
+                response({"values": [headers]})]
+            append(self.session, "abc", title, [cell(1)] * len(headers))
+            actions = self.session.post.call_args.kwargs["json"]["requests"]
+            self.assertEqual(len(actions), 1)
+            self.assertEqual(actions[0]["appendCells"]["sheetId"], 42)
+
+    def test_unrelated_sheet_is_preserved(self):
+        for title, headers in HEADERS.items():
+            self.session.get.side_effect = [
+                response({"sheets": [{"properties": {"sheetId": 0, "title": "Sheet1"}}]}),
+                response({"values": [["data"]]})]
+            append(self.session, "abc", title, [cell(1)] * len(headers))
+            actions = self.session.post.call_args.kwargs["json"]["requests"]
+            self.assertEqual([a["addSheet"]["properties"]["title"]
+                              for a in actions if "addSheet" in a], [title])
+            self.assertEqual(actions[-1]["appendCells"]["sheetId"], 1)
